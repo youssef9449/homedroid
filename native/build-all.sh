@@ -6,3 +6,5 @@ here="$(cd "$(dirname "$0")" && pwd)"
 "$here/build.sh" "$@"
 "$here/build-proot.sh" "$@"
 "$here/build-ffmpeg.sh" "$@"
+# Lollipop compatibility gate: refuse to ship binaries that cannot load on Android 5.
+"$here/check-android-symbols.sh" "$@"
