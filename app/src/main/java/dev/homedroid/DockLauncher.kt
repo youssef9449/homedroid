@@ -68,7 +68,7 @@ object DockLauncher {
             .setCategory(Notification.CATEGORY_STATUS)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setTimeoutAfter(TIMEOUT_MS)
+            .apply { if (Build.VERSION.SDK_INT >= 26) setTimeoutAfter(TIMEOUT_MS) }
         if (canUseFullScreen(nm)) builder.setFullScreenIntent(open, true)
         nm.notify(NOTIFICATION_ID, builder.build())
     }

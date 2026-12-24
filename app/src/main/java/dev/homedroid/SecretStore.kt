@@ -77,7 +77,7 @@ class SecretStore(private val prefs: SharedPreferences, private val sealer: Secr
     fun get(name: String): String? = synchronized(LOCK) {
         val plain = prefs.getString(name, null)
         prefs.getString("$name.enc", null)?.let { stored ->
-            SecretEnvelope.open(sealer, stored)?.let { value ->
+            (try { SecretEnvelope.open(sealer, stored) } catch (_: Throwable) { null })?.let { value ->
                 if (plain != null) prefs.edit().remove(name).apply()
                 return value
             }
@@ -90,7 +90,9 @@ class SecretStore(private val prefs: SharedPreferences, private val sealer: Secr
 
     /** Stored encrypted but can't be read now (keystore trouble): callers must not replace it. */
     fun unreadable(name: String): Boolean = synchronized(LOCK) {
-        prefs.getString("$name.enc", null)?.let { SecretEnvelope.open(sealer, it) == null && prefs.getString(name, null) == null } == true
+        prefs.getString("$name.enc", null)?.let { stored ->
+            (try { SecretEnvelope.open(sealer, stored) } catch (_: Throwable) { null }) == null && prefs.getString(name, null) == null
+        } == true
     }
 
     fun put(name: String, value: String) = synchronized(LOCK) {
@@ -105,7 +107,9 @@ class SecretStore(private val prefs: SharedPreferences, private val sealer: Secr
     private fun seal(value: String): String? = try {
         SecretEnvelope.seal(sealer, value).takeIf { SecretEnvelope.open(sealer, it) == value }
             ?: run { warn("keystore round trip failed"); null }
-    } catch (e: Exception) {
+    } catch (e: Throwable) {
+        // API 23- has no AndroidKeyStore (NoClassDefFoundError is an Error, not an Exception);
+        // broken keystores can throw other Errors too. Plaintext is the documented fallback.
         warn("keystore unavailable: ${e.javaClass.simpleName}: ${e.message}")
         null
     }

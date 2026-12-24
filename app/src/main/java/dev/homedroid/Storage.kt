@@ -37,7 +37,8 @@ object Storage {
     fun volumes(ctx: Context): List<Volume> {
         val sm = ApiCompat.systemService(ctx, StorageManager::class.java)!!
         val appDirs = ctx.getExternalFilesDirs(null).filterNotNull()
-        val systemVolumes = sm.storageVolumes
+        // getStorageVolumes is API 24; older releases fall back to the /storage scan below.
+        val systemVolumes = if (Build.VERSION.SDK_INT >= 24) sm.storageVolumes else emptyList()
         val declared = systemVolumes.mapNotNull { v ->
             if (!StorageCore.isUsableState(v.state)) return@mapNotNull null
             val root = when {
