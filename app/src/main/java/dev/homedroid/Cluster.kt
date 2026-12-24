@@ -349,32 +349,32 @@ class Cluster(context: Context, private val route: (Request, Peer) -> Response) 
     // --- notifications on the phone being added ------------------------------------------
 
     private fun notifyRequest(peer: Peer, code: String) {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Cluster pairing", NotificationManager.IMPORTANCE_HIGH))
+        val nm = ApiCompat.systemService(ctx, NotificationManager::class.java)!!
+        if (Build.VERSION.SDK_INT >= 26) nm.createNotificationChannel(NotificationChannel(CHANNEL, "Cluster pairing", NotificationManager.IMPORTANCE_HIGH))
         fun action(what: String) = PendingIntent.getBroadcast(
             ctx, (peer.id + what).hashCode(),
             Intent(ctx, ClusterReceiver::class.java).setAction(what).putExtra("id", peer.id),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            ApiCompat.immutableFlag() or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = Notification.Builder(ctx, CHANNEL)
+        val n = ApiCompat.notificationBuilder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_stat)
             .setContentTitle("Add ${peer.name} to your cluster?")
             .setStyle(Notification.BigTextStyle().bigText(
                 "${peer.name} (${peer.address}) wants to join. Approve only if the other dashboard shows code $code. " +
                     "A cluster member can fully control this phone."))
             .setContentText("Code $code · approve only if it matches")
-            .setTimeoutAfter(ClusterState.PAIR_TIMEOUT)
+            .apply { if (Build.VERSION.SDK_INT >= 26) setTimeoutAfter(ClusterState.PAIR_TIMEOUT) }
             .setAutoCancel(true)
             // Approving gives the other phone full control, so a locked phone must be unlocked first (API 31+).
-            .addAction(Notification.Action.Builder(null, "Approve", action(ClusterReceiver.APPROVE)).apply {
+            .addAction(ApiCompat.actionBuilder("Approve", action(ClusterReceiver.APPROVE)).apply {
                 if (android.os.Build.VERSION.SDK_INT >= 31) setAuthenticationRequired(true)
             }.build())
-            .addAction(Notification.Action.Builder(null, "Reject", action(ClusterReceiver.REJECT)).build())
+            .addAction(ApiCompat.actionBuilder("Reject", action(ClusterReceiver.REJECT)).build())
             .build()
         nm.notify(notificationId(peer.id), n)
     }
 
-    private fun cancelNotification(id: String) = ctx.getSystemService(NotificationManager::class.java).cancel(notificationId(id))
+    private fun cancelNotification(id: String) = ApiCompat.systemService(ctx, NotificationManager::class.java)!!.cancel(notificationId(id))
 
     private fun notificationId(id: String) = 1000 + (id.hashCode() and 0xfff)
 
@@ -425,7 +425,7 @@ class Discovery(private val ctx: Context, private val cluster: Cluster) {
     val found = ConcurrentHashMap<String, Found>()
     @Volatile var running = false; private set
 
-    private val nsd = ctx.getSystemService(NsdManager::class.java)
+    private val nsd = ApiCompat.systemService(ctx, NsdManager::class.java)!!
     private val main = Handler(Looper.getMainLooper())
     private var registration: NsdManager.RegistrationListener? = null
     private var listener: NsdManager.DiscoveryListener? = null
@@ -456,7 +456,7 @@ class Discovery(private val ctx: Context, private val cluster: Cluster) {
         if (running || System.currentTimeMillis() - lastSearch < 15_000) return@post
         running = true
         lastSearch = System.currentTimeMillis()
-        lock = ctx.applicationContext.getSystemService(WifiManager::class.java).createMulticastLock("homedroid:discovery")
+        lock = ApiCompat.systemService(ctx.applicationContext, WifiManager::class.java)!!.createMulticastLock("homedroid:discovery")
             .apply { setReferenceCounted(false); acquire() }
         val l = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(type: String) {}

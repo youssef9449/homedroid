@@ -37,7 +37,7 @@ class PortForwarder(
     val bytesUp = AtomicLong()
     val bytesDown = AtomicLong()
 
-    private val live = ConcurrentHashMap.newKeySet<Closeable>()
+    private val live: MutableSet<Closeable> = ConcurrentHashMap.newKeySet()
     private val pool = Executors.newCachedThreadPool(ThreadFactory { r -> Thread(r, "portfwd-${rule.listenPort}").apply { isDaemon = true } })
     private var tcp: ServerSocket? = null
     private var udp: DatagramSocket? = null

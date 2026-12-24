@@ -1,8 +1,6 @@
 package dev.homedroid
 
-import android.system.ErrnoException
 import android.system.Os
-import android.system.OsConstants
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -74,8 +72,8 @@ class Tar(private val root: File, private val oci: Boolean = false) {
                     deleteHost(target)
                     target.parentFile?.mkdirs()
                     try {
-                        Os.symlink(link, target.path)
-                    } catch (e: ErrnoException) {
+                        NioCore.createSymlink(File(link), target)
+                    } catch (e: Exception) {
                         throw IOException("symlink $rel: ${e.message}")
                     }
                 }
@@ -112,14 +110,9 @@ class Tar(private val root: File, private val oci: Boolean = false) {
             }
             val next = "$current/$part"
             val last = pending.isEmpty()
-            val stat = try {
-                Os.lstat(next)
-            } catch (_: ErrnoException) {
-                null
-            }
-            if (stat != null && OsConstants.S_ISLNK(stat.st_mode) && (!last || followLast)) {
+            if (NioCore.isSymlink(File(next)) && (!last || followLast)) {
                 if (++hops > 40) throw IOException("too many symlinks at $rel")
-                val dest = Os.readlink(next)
+                val dest = NioCore.readSymlink(File(next)) ?: throw IOException("symlink at $rel is unreadable")
                 if (dest.startsWith("/")) current = rootPath
                 dest.split('/').filter { it.isNotEmpty() && it != "." }.asReversed().forEach(pending::addFirst)
             } else {
@@ -141,28 +134,19 @@ class Tar(private val root: File, private val oci: Boolean = false) {
 
     /** Deletes a file or tree without following symlinks. */
     private fun deleteHost(f: File) {
-        val st = try {
-            Os.lstat(f.path)
-        } catch (_: ErrnoException) {
-            return
-        }
-        if (OsConstants.S_ISDIR(st.st_mode)) {
+        if (NioCore.isDirectory(f)) {
             chmod(f, 0x1ff)
             f.list()?.forEach { deleteHost(File(f, it)) }
         }
         f.delete()
     }
 
-    private fun isDir(f: File) = try {
-        OsConstants.S_ISDIR(Os.lstat(f.path).st_mode)
-    } catch (_: ErrnoException) {
-        false
-    }
+    private fun isDir(f: File) = NioCore.isDirectory(f)
 
     private fun chmod(f: File, mode: Int) {
         try {
             Os.chmod(f.path, mode)
-        } catch (_: ErrnoException) {
+        } catch (_: Exception) {
         }
     }
 

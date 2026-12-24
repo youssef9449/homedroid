@@ -1,5 +1,6 @@
 package dev.homedroid
 
+import android.os.Build
 import android.content.Context
 import android.net.ConnectivityManager
 import android.system.Os
@@ -379,7 +380,7 @@ class Alpine(private val ctx: Context, private val paths: Paths) {
         File(etc, "resolv.conf").let {
             val conf = DnsConfig.resolvConf(dnsServers())
             // Unchanged: leave it, so running programs never see it missing (auto-deploy checks call this every few minutes).
-            if (!java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isFile && runCatching { it.readText() }.getOrNull() == conf) return@let
+            if (!NioCore.isSymlink(it) && it.isFile && runCatching { it.readText() }.getOrNull() == conf) return@let
             it.delete() // images often ship it as a symlink into /run
             it.writeText(conf)
         }
@@ -414,18 +415,18 @@ class Alpine(private val ctx: Context, private val paths: Paths) {
             |*) exec /usr/lib/jellyfin-ffmpeg/ffmpeg "${'$'}@" ;;
             |esac
             |for arg do
-            |	shift
-            |	case ${'$'}arg in
-            |	h264_v4l2m2m) arg=h264_mediacodec ;;
-            |	hevc_v4l2m2m) arg=hevc_mediacodec ;;
-            |	libfdk_aac) arg=aac ;;
-            |	esac
-            |	set -- "${'$'}@" "${'$'}arg"
+            |   shift
+            |   case ${'$'}arg in
+            |   h264_v4l2m2m) arg=h264_mediacodec ;;
+            |   hevc_v4l2m2m) arg=hevc_mediacodec ;;
+            |   libfdk_aac) arg=aac ;;
+            |   esac
+            |   set -- "${'$'}@" "${'$'}arg"
             |done
             |exec env -i ANDROID_ROOT=/system ANDROID_DATA=/data \
-            |	ANDROID_ART_ROOT=/apex/com.android.art ANDROID_I18N_ROOT=/apex/com.android.i18n \
-            |	ANDROID_TZDATA_ROOT=/apex/com.android.tzdata PATH=/system/bin \
-            |	${link.path.removePrefix(root.path)} "${'$'}@"
+            |   ANDROID_ART_ROOT=/apex/com.android.art ANDROID_I18N_ROOT=/apex/com.android.i18n \
+            |   ANDROID_TZDATA_ROOT=/apex/com.android.tzdata PATH=/system/bin \
+            |   ${link.path.removePrefix(root.path)} "${'$'}@"
             |""".trimMargin()
         )
         shim.setExecutable(true, false)
@@ -433,8 +434,8 @@ class Alpine(private val ctx: Context, private val paths: Paths) {
 
     private fun dnsServers(): List<String> {
         val custom = DnsConfig.parseCustom(Config(ctx).appsDns).orEmpty()
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        val link = cm.activeNetwork?.let { cm.getLinkProperties(it) }
+        val cm = ApiCompat.systemService(ctx, ConnectivityManager::class.java)!!
+        val link = if (Build.VERSION.SDK_INT >= 23) cm.activeNetwork?.let { cm.getLinkProperties(it) } else null
         val found = link?.dnsServers.orEmpty().mapNotNull { it.hostAddress?.substringBefore('%') }
         // IPv6-only mobile networks reach IPv4 servers only through 464XLAT, which may be missing.
         val ipv4 = link == null || link.linkAddresses.any { it.address is java.net.Inet4Address } ||
@@ -539,7 +540,7 @@ class Alpine(private val ctx: Context, private val paths: Paths) {
 
         private fun download(url: String, dest: File, onProgress: ((done: Long, total: Long?) -> Unit)? = null) {
             val conn = open(url)
-            val total = conn.contentLengthLong.takeIf { it > 0 }
+            val total = conn.contentLength.toLong().takeIf { it > 0 }
             conn.inputStream.use { input ->
                 dest.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)

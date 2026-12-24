@@ -6,14 +6,6 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
-import java.nio.file.FileVisitResult
-import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.Path
-import java.nio.file.SimpleFileVisitor
-import java.nio.file.attribute.BasicFileAttributes
-import java.nio.file.attribute.FileTime
-import java.nio.file.attribute.PosixFilePermission
 
 /**
  * An app's data as one stream, for moving it to another phone in the cluster: its settings and
@@ -26,12 +18,15 @@ import java.nio.file.attribute.PosixFilePermission
 object AppArchive {
     class Root(val name: String, val dir: File, val skip: File? = null)
 
+    /** The file's own kind, size and time, without following links: all [walk] needs. */
+    private class Stats(val link: Boolean, val dir: Boolean, val file: Boolean, val size: Long, val modified: Long)
+
     private val MAGIC = "HDMOVE1\n".toByteArray()
 
     /** Bytes of regular files under [roots]. */
     fun size(roots: List<Root>): Long {
         var total = 0L
-        walk(roots) { _, _, attrs -> if (attrs.isRegularFile) total += attrs.size() }
+        walk(roots) { _, f, s -> if (s.file) total += f.length() }
         return total
     }
 
@@ -71,15 +66,20 @@ object AppArchive {
         data.write(MAGIC)
         val buf = ByteArray(1 shl 16)
         var sent = 0L
-        walk(roots) { name, path, attrs ->
+        walk(roots) { name, f, s ->
             when {
-                attrs.isSymbolicLink -> { data.writeByte('L'.code); data.writeUTF(name); data.writeUTF(Files.readSymbolicLink(path).toString()) }
-                attrs.isDirectory -> { data.writeByte('D'.code); data.writeUTF(name); data.writeInt(mode(path)); data.writeLong(attrs.lastModifiedTime().toMillis()) }
-                attrs.isRegularFile -> {
-                    data.writeByte('F'.code); data.writeUTF(name); data.writeInt(mode(path)); data.writeLong(attrs.lastModifiedTime().toMillis())
-                    val size = attrs.size()
+                s.link -> {
+                    val target = NioCore.readSymlink(f) ?: throw IOException("unreadable link at $name")
+                    data.writeByte('L'.code); data.writeUTF(name); data.writeUTF(target)
+                }
+                s.dir -> {
+                    data.writeByte('D'.code); data.writeUTF(name); data.writeInt(mode(f)); data.writeLong(s.modified)
+                }
+                s.file -> {
+                    data.writeByte('F'.code); data.writeUTF(name); data.writeInt(mode(f)); data.writeLong(s.modified)
+                    val size = f.length()
                     data.writeLong(size)
-                    Files.newInputStream(path).use { input ->
+                    f.inputStream().use { input ->
                         var left = size
                         while (left > 0) {
                             val n = input.read(buf, 0, minOf(buf.size.toLong(), left).toInt())
@@ -124,7 +124,7 @@ object AppArchive {
                 'D' -> {
                     val mode = data.readInt(); val time = data.readLong()
                     // A link in the way is never followed (chmod and mkdirs would act on what it points to).
-                    if (Files.isSymbolicLink(target.toPath())) throw IOException("archive writes through a link")
+                    if (NioCore.isSymlink(target)) throw IOException("archive writes through a link")
                     if (!target.isDirectory && !target.mkdirs()) throw IOException("could not create ${target.name}")
                     setMode(target, mode)
                     dirTimes += target to time
@@ -133,7 +133,7 @@ object AppArchive {
                     val mode = data.readInt(); val time = data.readLong(); val size = data.readLong()
                     if (size < 0) throw IOException("bad size")
                     target.parentFile!!.mkdirs()
-                    Files.deleteIfExists(target.toPath())
+                    target.delete()
                     target.outputStream().use { out ->
                         var left = size
                         while (left > 0) {
@@ -151,8 +151,7 @@ object AppArchive {
                 'L' -> {
                     val link = data.readUTF()
                     target.parentFile!!.mkdirs()
-                    Files.deleteIfExists(target.toPath())
-                    Files.createSymbolicLink(target.toPath(), File(link).toPath())
+                    NioCore.createSymlink(File(link), target)
                 }
                 else -> throw IOException("bad archive entry")
             }
@@ -163,32 +162,30 @@ object AppArchive {
     }
 
     /** Calls [visit] with each entry's stream name, root first, never following links. */
-    private fun walk(roots: List<Root>, visit: (String, Path, BasicFileAttributes) -> Unit) {
+    private fun walk(roots: List<Root>, visit: (String, File, Stats) -> Unit) {
         for (root in roots) {
-            val base = root.dir.toPath()
-            // A root may also be a single file (copying one file between phones).
-            if (!Files.exists(base, LinkOption.NOFOLLOW_LINKS)) continue
-            val skip = root.skip?.canonicalFile?.toPath()
-            Files.walkFileTree(base, object : SimpleFileVisitor<Path>() {
-                override fun preVisitDirectory(dir: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    if (skip != null && dir != base && dir.toFile().canonicalFile.toPath() == skip) return FileVisitResult.SKIP_SUBTREE
-                    visit(entry(root, base, dir), dir, attrs)
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun visitFile(file: Path, attrs: BasicFileAttributes): FileVisitResult {
-                    visit(entry(root, base, file), file, attrs)
-                    return FileVisitResult.CONTINUE
-                }
-
-                override fun visitFileFailed(file: Path, exc: IOException) = FileVisitResult.CONTINUE
-            })
+            if (!NioCore.existsNoFollow(root.dir)) continue
+            val skip = root.skip?.canonicalFile
+            walkOne(root, "", root.dir, skip, visit)
         }
     }
 
-    private fun entry(root: Root, base: Path, p: Path): String {
-        val rel = base.relativize(p).joinToString("/")
-        return if (rel.isEmpty()) root.name else "${root.name}/$rel"
+    private fun walkOne(root: Root, rel: String, f: File, skip: File?, visit: (String, File, Stats) -> Unit) {
+        if (skip != null && f != root.dir && f.canonicalFile == skip) return
+        visit(if (rel.isEmpty()) root.name else "${root.name}/$rel", f, stats(f))
+        if (!NioCore.isDirectory(f)) return
+        val children = try {
+            f.list()
+        } catch (_: Exception) {
+            null
+        } ?: return
+        for (c in children.sorted()) walkOne(root, if (rel.isEmpty()) c else "$rel/$c", File(f, c), skip, visit)
+    }
+
+    private fun stats(f: File): Stats = when {
+        NioCore.isSymlink(f) -> Stats(link = true, dir = false, file = false, size = 0, modified = 0)
+        NioCore.isDirectory(f) -> Stats(link = false, dir = true, file = false, size = 0, modified = f.lastModified())
+        else -> Stats(link = false, dir = false, file = NioCore.isRegularFile(f), size = f.length(), modified = f.lastModified())
     }
 
     /** Where entry [name] goes; only inside its root, and never through a symlink. */
@@ -198,20 +195,16 @@ object AppArchive {
         val root = roots[parts[0]] ?: throw IOException("unexpected data in archive: ${parts[0]}")
         var f = root.dir
         for (part in parts.drop(1)) {
-            if (Files.isSymbolicLink(f.toPath())) throw IOException("archive writes through a link")
+            if (NioCore.isSymlink(f)) throw IOException("archive writes through a link")
             f = File(f, part)
         }
         return f
     }
 
-    private fun mode(p: Path): Int = try {
-        Files.getPosixFilePermissions(p, LinkOption.NOFOLLOW_LINKS).sumOf { 1 shl (8 - it.ordinal) }
-    } catch (_: Exception) { -1 }
+    private fun mode(f: File): Int = NioCore.posixMode(f) ?: -1
 
     private fun setMode(f: File, mode: Int) {
         if (mode < 0) return
-        try {
-            Files.setPosixFilePermissions(f.toPath(), PosixFilePermission.values().filter { mode and (1 shl (8 - it.ordinal)) != 0 }.toSet())
-        } catch (_: Exception) {}
+        NioCore.setPosixMode(f, mode)
     }
 }

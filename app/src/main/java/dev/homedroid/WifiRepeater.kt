@@ -31,7 +31,9 @@ import java.util.concurrent.TimeUnit
 class WifiRepeater private constructor(private val app: Context) {
     private val cfg = Config(app)
     private val worker = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "repeater-control").apply { isDaemon = true } }
-    private val manager: WifiP2pManager? get() = app.getSystemService(WifiP2pManager::class.java)
+    // Null where the phone has no Wi-Fi Direct (or the service is missing): [supported] reports
+    // false then, instead of crashing as it did on Android 5 before "wifi_p2p" was mapped.
+    private val manager: WifiP2pManager? get() = ApiCompat.systemService(app, WifiP2pManager::class.java)
 
     private var channel: WifiP2pManager.Channel? = null
     private var proxy: ProxyServer? = null
@@ -54,7 +56,7 @@ class WifiRepeater private constructor(private val app: Context) {
     /** The running group's interface name and the phone's address on it, or null while there is no group (read-only; for root routing). */
     fun groupInterface(): Pair<String, String>? = if (state == "running" && iface.isNotEmpty()) iface to address else null
 
-    fun hasPermission() = app.checkSelfPermission(permission()) == PackageManager.PERMISSION_GRANTED
+    fun hasPermission() = ApiCompat.hasPermission(app, permission())
 
     // --- lifecycle -------------------------------------------------------------------------------------------
 
@@ -283,7 +285,7 @@ class WifiRepeater private constructor(private val app: Context) {
 
     @Suppress("DEPRECATION")
     private fun wifiOnline(): Boolean {
-        val cm = app.getSystemService(ConnectivityManager::class.java)
+        val cm = ApiCompat.systemService(app, ConnectivityManager::class.java)!!
         return cm.allNetworks.any { n ->
             cm.getNetworkCapabilities(n)?.let { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) } == true
         }
