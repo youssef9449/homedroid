@@ -218,7 +218,7 @@ class ServerService : Service() {
         super.onCreate()
         active = true
         CrashLog.install(this)
-        ApiCompat.enableTls12()
+        ApiCompat.enableTls12(this)
         // Install and update output survives the app being killed or updated, unless the user
         // keeps logs in memory only; set that before anything logs.
         LogStore.setMemoryOnly(Config(this).memoryOnlyLogs)

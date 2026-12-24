@@ -1,9 +1,6 @@
 package dev.homedroid
 
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.Paths
-import java.nio.file.StandardCopyOption
 
 /** Pure symlink maintenance helpers for [Paths], kept Android-free for JVM tests. */
 object PathsCore {
@@ -34,24 +31,13 @@ object PathsCore {
         }
     }
 
-    private fun defaultReadLink(path: String): String? = try {
-        val p = Paths.get(path)
-        if (Files.isSymbolicLink(p)) Files.readSymbolicLink(p).toString() else null
-    } catch (_: Exception) {
-        null
-    }
+    private fun defaultReadLink(path: String): String? = NioCore.readSymlink(File(path))
 
     private fun defaultCreateLink(target: String, linkPath: String) {
-        Files.createSymbolicLink(Paths.get(linkPath), Paths.get(target))
+        NioCore.createSymlink(File(target), File(linkPath))
     }
 
     private fun defaultRename(from: String, to: String) {
-        val src = Paths.get(from)
-        val dst = Paths.get(to)
-        try {
-            Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-        } catch (_: UnsupportedOperationException) {
-            Files.move(src, dst, StandardCopyOption.REPLACE_EXISTING)
-        }
+        NioCore.move(File(from), File(to), replaceExisting = true)
     }
 }

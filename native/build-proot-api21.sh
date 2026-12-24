@@ -104,7 +104,7 @@ ANS
     for p in "$here"/patches/proot-*.patch; do patch -s -p1 -d .. < "$p"; done
     # Lollipop has no if_indextoname/if_nameindex/getifaddrs (NDK API 24+): swap the
     # SIOCGIFNAME faker over to SIOCGIFCONF + SIOCGIFINDEX, which API 21 allows.
-    python3 /home/z/my-project/scripts/fix_proot_api21.py syscall/enter.c
+    python3 "$here/fix_proot_api21.py" syscall/enter.c
     # Passed via the environment: the makefile appends its own flags with +=.
     export PROOT_UNBUNDLE_LOADER=/nonexistent # loaders come from PROOT_LOADER at runtime
     export CPPFLAGS="-I$prefix/include -DARG_MAX=131072 -DVERSION=\\\"$PROOT_VERSION\\\""

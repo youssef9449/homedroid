@@ -380,7 +380,7 @@ class Alpine(private val ctx: Context, private val paths: Paths) {
         File(etc, "resolv.conf").let {
             val conf = DnsConfig.resolvConf(dnsServers())
             // Unchanged: leave it, so running programs never see it missing (auto-deploy checks call this every few minutes).
-            if (!java.nio.file.Files.isSymbolicLink(it.toPath()) && it.isFile && runCatching { it.readText() }.getOrNull() == conf) return@let
+            if (!NioCore.isSymlink(it) && it.isFile && runCatching { it.readText() }.getOrNull() == conf) return@let
             it.delete() // images often ship it as a symlink into /run
             it.writeText(conf)
         }
@@ -415,18 +415,18 @@ class Alpine(private val ctx: Context, private val paths: Paths) {
             |*) exec /usr/lib/jellyfin-ffmpeg/ffmpeg "${'$'}@" ;;
             |esac
             |for arg do
-            |	shift
-            |	case ${'$'}arg in
-            |	h264_v4l2m2m) arg=h264_mediacodec ;;
-            |	hevc_v4l2m2m) arg=hevc_mediacodec ;;
-            |	libfdk_aac) arg=aac ;;
-            |	esac
-            |	set -- "${'$'}@" "${'$'}arg"
+            |   shift
+            |   case ${'$'}arg in
+            |   h264_v4l2m2m) arg=h264_mediacodec ;;
+            |   hevc_v4l2m2m) arg=hevc_mediacodec ;;
+            |   libfdk_aac) arg=aac ;;
+            |   esac
+            |   set -- "${'$'}@" "${'$'}arg"
             |done
             |exec env -i ANDROID_ROOT=/system ANDROID_DATA=/data \
-            |	ANDROID_ART_ROOT=/apex/com.android.art ANDROID_I18N_ROOT=/apex/com.android.i18n \
-            |	ANDROID_TZDATA_ROOT=/apex/com.android.tzdata PATH=/system/bin \
-            |	${link.path.removePrefix(root.path)} "${'$'}@"
+            |   ANDROID_ART_ROOT=/apex/com.android.art ANDROID_I18N_ROOT=/apex/com.android.i18n \
+            |   ANDROID_TZDATA_ROOT=/apex/com.android.tzdata PATH=/system/bin \
+            |   ${link.path.removePrefix(root.path)} "${'$'}@"
             |""".trimMargin()
         )
         shim.setExecutable(true, false)

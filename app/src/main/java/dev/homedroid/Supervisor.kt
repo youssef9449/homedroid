@@ -186,7 +186,9 @@ class Supervisor internal constructor(
 
         fun forceKill() {
             killGroup(force = true)
-            process?.takeIf { ApiCompat.isAlive(it) }?.destroy()
+            // destroyForcibly where there is one (API 26+, the JVM), SIGTERM where there isn't:
+            // a daemon that parks in a shutdown hook must not outlive the halt.
+            process?.takeIf { ApiCompat.isAlive(it) }?.let { ApiCompat.kill(it) }
             pgid = 0
         }
 

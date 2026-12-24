@@ -1,6 +1,7 @@
 package dev.homedroid
 
 import android.Manifest
+import android.annotation.TargetApi
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -39,17 +40,7 @@ object Storage {
         val appDirs = ctx.getExternalFilesDirs(null).filterNotNull()
         // getStorageVolumes is API 24; older releases fall back to the /storage scan below.
         val systemVolumes = if (Build.VERSION.SDK_INT >= 24) sm.storageVolumes else emptyList()
-        val declared = systemVolumes.mapNotNull { v ->
-            if (!StorageCore.isUsableState(v.state)) return@mapNotNull null
-            val root = when {
-                Build.VERSION.SDK_INT >= 30 -> v.directory
-                v.isPrimary -> @Suppress("DEPRECATION") Environment.getExternalStorageDirectory()
-                else -> v.uuid?.let { File("/storage/$it") }
-            } ?: return@mapNotNull null
-            val desc = v.getDescription(ctx)
-            val usb = !v.isPrimary && v.isRemovable && StorageCore.looksLikeUsb(desc)
-            VolumeCandidate(root, desc, v.isRemovable, v.isPrimary, usb)
-        }
+        val declared = if (Build.VERSION.SDK_INT >= 24) declaredVolumes(sm, ctx) else emptyList()
         val scanned = try { StorageCore.scanStorage(File("/storage")) } catch (_: Exception) { emptyList() }
         val rawMounts = if (Build.VERSION.SDK_INT >= 30 && hasAccess(ctx)) {
             val uuids = systemVolumes.filter { !it.isPrimary && it.isRemovable }.mapNotNull { it.uuid }
@@ -65,6 +56,21 @@ object Storage {
         }
         return system + RootDisks.volumes(ctx)
     }
+
+    /** Every mounted system volume, read through the API 24+ [StorageManager] fields. */
+    @TargetApi(24)
+    private fun declaredVolumes(sm: StorageManager, ctx: Context): List<VolumeCandidate> =
+        sm.storageVolumes.mapNotNull { v ->
+            if (!StorageCore.isUsableState(v.state)) return@mapNotNull null
+            val root = when {
+                Build.VERSION.SDK_INT >= 30 -> v.directory
+                v.isPrimary -> @Suppress("DEPRECATION") Environment.getExternalStorageDirectory()
+                else -> v.uuid?.let { File("/storage/$it") }
+            } ?: return@mapNotNull null
+            val desc = v.getDescription(ctx)
+            val usb = !v.isPrimary && v.isRemovable && StorageCore.looksLikeUsb(desc)
+            VolumeCandidate(root, desc, v.isRemovable, v.isPrimary, usb)
+        }
 
     fun hasAccess(ctx: Context): Boolean =
         if (Build.VERSION.SDK_INT >= 30) Environment.isExternalStorageManager()

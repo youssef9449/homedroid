@@ -39,7 +39,7 @@ class ProxyServer(
     val totalConnections = AtomicLong()
 
     private val servers = mutableListOf<ServerSocket>()
-    private val live = ConcurrentHashMap.newKeySet<java.io.Closeable>()
+    private val live: MutableSet<java.io.Closeable> = ConcurrentHashMap.newKeySet()
     private val pool = Executors.newCachedThreadPool(ThreadFactory { r -> Thread(r, "repeater").apply { isDaemon = true } })
     @Volatile private var stopped = false
 

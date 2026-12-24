@@ -83,7 +83,7 @@ class MainActivity : MobileActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         CrashLog.install(this)
-        ApiCompat.enableTls12()
+        ApiCompat.enableTls12(this)
         CrashLog.maybeShow(this)
         cfg = Config(this)
         Paths(this).ensure()

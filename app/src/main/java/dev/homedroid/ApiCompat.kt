@@ -91,46 +91,61 @@ object ApiCompat {
         if (Build.VERSION.SDK_INT >= 23) android.app.Notification.Action.Builder(null, title, intent)
         else android.app.Notification.Action.Builder(0, title, intent)
 
-    /** [Process.isAlive] only exists since API 24. */
+    /** [Process.isAlive] only exists since API 26. */
     fun isAlive(p: Process): Boolean =
-        if (Build.VERSION.SDK_INT >= 24) p.isAlive
+        if (Build.VERSION.SDK_INT >= 26) p.isAlive()
         else try { p.exitValue(); false } catch (_: IllegalThreadStateException) { true }
 
-    /** [Process.waitFor] with a timeout only exists since API 26. */
+    /**
+     * [Process.waitFor] with a timeout only exists since API 26. True when the process exited
+     * in time and false when it did not, exactly like the Java 8 call it stands in for.
+     */
     fun waitFor(p: Process, millis: Long): Boolean {
         if (Build.VERSION.SDK_INT >= 26) return p.waitFor(millis, java.util.concurrent.TimeUnit.MILLISECONDS)
         val deadline = System.currentTimeMillis() + millis
         while (true) {
-            if (!isAlive(p)) return false
-            if (System.currentTimeMillis() >= deadline) return true
+            if (!isAlive(p)) return true
+            if (System.currentTimeMillis() >= deadline) return false
             try {
                 Thread.sleep(20)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                return true
+                return false
             }
         }
     }
 
-    /** [Process.destroyForcibly] only exists since API 24. */
+    /**
+     * [Process.destroyForcibly] (SIGKILL) only exists since API 26 on Android; the JVM has it
+     * since Java 8, so it is simply tried, and plain destroy (SIGTERM) is the fallback.
+     */
+    @Suppress("NewApi") // the NoSuchMethodError catch is the runtime gate on API 21-25
     fun kill(p: Process) {
-        if (Build.VERSION.SDK_INT >= 24) p.destroyForcibly() else p.destroy()
+        try {
+            p.destroyForcibly()
+        } catch (_: NoSuchMethodError) {
+            p.destroy()
+        }
     }
 
     /**
      * Android 5 supports TLS 1.2 but never enables it by default, so every HTTPS connection
      * (the Alpine mini-rootfs download, module installs) fails its handshake unless the
-     * default socket factory turns it on. No-op from API 22, where TLS 1.2 is on by default.
+     * default socket factory turns it on. Android 5-7 also ship root stores that predate
+     * Let's Encrypt, so dl-cdn.alpinelinux.org and friends fail with "Trust anchor for
+     * certification path not found"; the roots bundled in the APK's assets are added to
+     * the system's own (see [TrustCompat]). No-op from API 24, which has current roots and
+     * enables TLS 1.2 by itself.
      */
-    fun enableTls12() {
-        if (Build.VERSION.SDK_INT >= 22) return
+    fun enableTls12(ctx: Context) {
+        if (Build.VERSION.SDK_INT >= 24) return
         try {
             val sc = javax.net.ssl.SSLContext.getInstance("TLSv1.2")
-            sc.init(null, null, null)
+            sc.init(null, arrayOf(TrustCompat.merged(ctx)), null)
             val delegate = sc.socketFactory
             javax.net.ssl.HttpsURLConnection.setDefaultSSLSocketFactory(object : javax.net.ssl.SSLSocketFactory() {
                 private fun java.net.Socket.enable(): java.net.Socket {
-                    (this as? javax.net.ssl.SSLSocket)?.enabledProtocols = supportedProtocols
+                    (this as? javax.net.ssl.SSLSocket)?.enabledProtocols = supportedProtocols.filter { it != "SSLv3" }.toTypedArray()
                     return this
                 }
                 override fun getDefaultCipherSuites() = delegate.defaultCipherSuites

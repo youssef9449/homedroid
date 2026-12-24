@@ -26,7 +26,7 @@ object RootDisks : RootFeature {
     private val owned = ConcurrentHashMap<String, Boolean>()
     private val labels = ConcurrentHashMap<String, String>()
     /** Ejected by the user: not mounted again until the settings are saved (the dashboard saves mount=false). */
-    private val ejected = ConcurrentHashMap.newKeySet<String>()
+    private val ejected: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override fun settings(posted: JSONObject, current: JSONObject): JSONObject {
         val next = RootDisksCore.settings(posted, current)
