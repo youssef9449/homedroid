@@ -72,6 +72,13 @@ for abi in "${abis[@]}"; do
       continue
     fi
 
+    # Static blobs (proot's loader is built -static -nostdlib) have no dynamic
+    # section (llvm-readelf prints nothing): no linker ever resolves them, so
+    # there is nothing to check.
+    if [[ -z "$("$readelf" -d "$bin" 2>/dev/null)" ]]; then
+      continue
+    fi
+
     # 1. Lollipop's linker refuses binaries without a SysV hash table.
     if ! "$readelf" -d "$bin" | grep -q '(HASH)'; then
       echo "FAIL $(basename "$bin") ($abi): no SysV DT_HASH; Android 5's linker cannot resolve symbols"
