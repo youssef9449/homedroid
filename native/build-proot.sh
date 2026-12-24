@@ -13,7 +13,10 @@ PROOT_VERSION="${PROOT_VERSION:-5.1.107.95}"
 PROOT_SHA256="${PROOT_SHA256:-f76716a9531c25be6f0bf7eb21003f0ebec3f832085a7fc233c3f475e75e4bf5}"
 TALLOC_VERSION="${TALLOC_VERSION:-2.4.3}"
 TALLOC_SHA256="${TALLOC_SHA256:-dc46c40b9f46bb34dd97fe41f548b0e8b247b77a918576733c528e83abd854dd}"
-API=26
+# minSdk is 21 (Android 5.0): link against the API 21 libc so any post-Lollipop bionic
+# symbol (getifaddrs & co., API 24+) is rejected here at build time instead of crash-
+# looping in proot on the phone.
+API=21
 
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$here/.work"
@@ -91,24 +94,33 @@ Checking getconf large file support flags work: OK
 ANS
       CC="$cc" AR="$tc/llvm-ar" ./configure --prefix="$prefix" --disable-rpath --disable-python \
         --cross-compile --cross-answers=cross-answers.txt >/dev/null
-      make -j"$(nproc)" >/dev/null
+      # Build only the talloc library: the default build also compiles lib/replace's
+      # test binaries, whose os2_delete/getifaddrs tests use telldir/seekdir and
+      # getifaddrs (bionic API 23/24) and no longer link against the API 21 libc.
+      # Nothing shipped needs those tests.
+      PYTHONHASHSEED=1 WAF_MAKE=1 ./buildtools/bin/waf build -j"$(nproc)" --targets=talloc >/dev/null
       mkdir -p "$prefix/lib" "$prefix/include"
       "$tc/llvm-ar" rcs "$prefix/lib/libtalloc.a" bin/default/talloc.c*.o
       cp talloc.h "$prefix/include/"
     )
   fi
 
-  echo "==> proot ($abi)"
+  echo "==> proot ($abi, API $API)"
   rm -rf "proot-build-$abi" && cp -r "proot-$PROOT_VERSION" "proot-build-$abi"
   (
     cd "proot-build-$abi/src"
     # Newer clang rejects implicit declarations; this file forgot <string.h>.
     sed -i '1i #include <string.h>' extension/ashmem_memfd/ashmem_memfd.c
     for p in "$here"/patches/proot-*.patch; do patch -s -p1 -d .. < "$p"; done
+    # Lollipop has no if_indextoname/if_nameindex/getifaddrs (NDK API 24+): swap the
+    # SIOCGIFNAME faker over to SIOCGIFCONF + SIOCGIFINDEX, which API 21 allows.
+    python3 "$here/fix_proot_api21.py" syscall/enter.c
     # Passed via the environment: the makefile appends its own flags with +=.
     export PROOT_UNBUNDLE_LOADER=/nonexistent # loaders come from PROOT_LOADER at runtime
     export CPPFLAGS="-I$prefix/include -DARG_MAX=131072 -DVERSION=\\\"$PROOT_VERSION\\\""
-    export LDFLAGS="-L$prefix/lib"
+    # Like the daemons, proot and its loaders must carry a SysV DT_HASH table: Android
+    # 5.0's linker has no GNU hash support ("CANNOT LINK EXECUTABLE: empty/missing DT_HASH").
+    export LDFLAGS="-L$prefix/lib -Wl,--hash-style=sysv"
     make -j"$(nproc)" CC="$cc" STRIP="$tc/llvm-strip" OBJCOPY="$tc/llvm-objcopy" OBJDUMP="$tc/llvm-objdump" \
       proot >/dev/null
     mkdir -p "$out/$abi"
