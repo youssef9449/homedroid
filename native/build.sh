@@ -11,7 +11,12 @@ set -euo pipefail
 
 # Pinned versions (shared with prepare-go-sources.sh, which fetches and patches the sources).
 source "$(dirname "${BASH_SOURCE[0]}")/versions.env"
-API=26
+# The app ships with minSdk 21 (Android 5.0), so the daemons must link against the API 21
+# libc: with anything newer, clang compiles the cgo glue against headers that reference
+# API 23+ bionic symbols (e.g. __register_atfork and stderr's data symbol), the link
+# succeeds, and every binary dies on Lollipop with "CANNOT LINK EXECUTABLE: cannot locate
+# symbol ...". API 21 makes the linker reject those symbols at build time instead.
+API=21
 
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$here/.work"

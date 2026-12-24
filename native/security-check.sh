@@ -6,7 +6,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 # The same pinned versions and Tailscale build tags as build.sh, so the scan matches what ships.
 source "$here/versions.env"
 tc="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
-export GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$tc/aarch64-linux-android28-clang" GOFLAGS=-mod=mod
+export GOOS=android GOARCH=arm64 CGO_ENABLED=1 CC="$tc/aarch64-linux-android21-clang" GOFLAGS=-mod=mod
 failed=()
 scan() { local name=$1 dir=$2; shift 2
   echo "=== govulncheck: $name"
