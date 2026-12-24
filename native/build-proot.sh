@@ -94,7 +94,11 @@ Checking getconf large file support flags work: OK
 ANS
       CC="$cc" AR="$tc/llvm-ar" ./configure --prefix="$prefix" --disable-rpath --disable-python \
         --cross-compile --cross-answers=cross-answers.txt >/dev/null
-      make -j"$(nproc)" >/dev/null
+      # Build only the talloc library: the default build also compiles lib/replace's
+      # test binaries, whose os2_delete/getifaddrs tests use telldir/seekdir and
+      # getifaddrs (bionic API 23/24) and no longer link against the API 21 libc.
+      # Nothing shipped needs those tests.
+      PYTHONHASHSEED=1 WAF_MAKE=1 ./buildtools/bin/waf build -j"$(nproc)" --targets=talloc >/dev/null
       mkdir -p "$prefix/lib" "$prefix/include"
       "$tc/llvm-ar" rcs "$prefix/lib/libtalloc.a" bin/default/talloc.c*.o
       cp talloc.h "$prefix/include/"
